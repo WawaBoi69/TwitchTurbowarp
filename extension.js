@@ -39,7 +39,7 @@
     getInfo() {
       return {
         id: 'twitchbot',
-        name: 'Twitch Bot',
+        name: 'Twitch API',
         color1: '#9146ff',
         blocks: [
           {
