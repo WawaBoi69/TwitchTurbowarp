@@ -10,7 +10,7 @@
   const CHAT_URL = 'https://api.twitch.tv/helix/chat/messages';
 
   // Bump VERSION every time you push a new copy of this file to GitHub.
-  const VERSION = '0.1';
+  const VERSION = '0.2';
   // Raw link to this same file on GitHub. Replace USER, REPO and the file name.
   const UPDATE_URL = 'https://raw.githubusercontent.com/WawaBoi69/TwitchTurbowarp/refs/heads/main/extension.js';
 
@@ -27,6 +27,7 @@
       this.ws = null;
       this.sessionId = '';
       this.channels = []; // every channel id currently subscribed on this socket
+      this.subs = {}; // channel id -> Twitch subscription id (needed to unsubscribe)
       this.connectTime = 0; // seconds, most recent connection
       this.error = '';
 
@@ -115,6 +116,14 @@
             text: 'disconnect from all channels'
           },
           {
+            opcode: 'disconnectChannel',
+            blockType: Scratch.BlockType.COMMAND,
+            text: 'disconnect from channel id [CHANNEL]',
+            arguments: {
+              CHANNEL: { type: Scratch.ArgumentType.STRING, defaultValue: 'broadcaster id' }
+            }
+          },
+          {
             opcode: 'isConnected',
             blockType: Scratch.BlockType.BOOLEAN,
             text: 'is connected?'
@@ -199,6 +208,11 @@
             opcode: 'logText',
             blockType: Scratch.BlockType.REPORTER,
             text: 'connection log'
+          },
+          {
+            opcode: 'clearLog',
+            blockType: Scratch.BlockType.COMMAND,
+            text: 'clear connection log'
           }
         ],
         menus: {
@@ -240,8 +254,14 @@
               this._user = ev.chatter_user_name || '';
               this.lastText = ev.message.text || '';
               this._lastChannel = ev.broadcaster_user_id || '';
+              this._log('Message from ' + this._user + ': ' + this.lastText);
               Scratch.vm.runtime.startHats('twitchbot_whenMessage');
             }
+          } else if (type === 'session_reconnect') {
+            this._log('Twitch asked to reconnect (not handled yet), reconnect manually');
+          } else if (type === 'revocation') {
+            const sub = msg.payload && msg.payload.subscription;
+            this._log('A subscription was revoked: ' + (sub ? sub.status : 'unknown'));
           }
         };
         ws.onerror = () => {
@@ -252,6 +272,7 @@
           if (this.ws === ws) {
             this.sessionId = '';
             this.channels = [];
+            this.subs = {};
             this._log('Websocket closed');
           }
         };
@@ -298,9 +319,11 @@
             transport: { method: 'websocket', session_id: this.sessionId }
           })
         });
-        if (!res.ok) throw new Error('Subscribe failed: HTTP ' + res.status);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(`Subscribe failed: HTTP ${res.status} ${data.message || ''}`);
 
         this.channels.push(channel);
+        if (data.data && data.data[0]) this.subs[channel] = data.data[0].id;
         this.connectTime = (performance.now() - start) / 1000;
         this._log('Connected to ' + channel);
       } catch (e) {
@@ -314,7 +337,40 @@
       this.ws = null;
       this.sessionId = '';
       this.channels = [];
+      this.subs = {};
     }
+
+    async disconnectChannel(args) {
+      const channel = Scratch.Cast.toString(args.CHANNEL).trim();
+      this.error = '';
+      try {
+        if (!this.channels.includes(channel)) {
+          this._log('Not connected to ' + channel);
+          return;
+        }
+        const id = this.subs[channel];
+        if (id) {
+          const url = SUB_URL + '?id=' + encodeURIComponent(id);
+          if (!(await Scratch.canFetch(url))) throw new Error('Permission to reach api.twitch.tv was denied');
+          const res = await Scratch.fetch(url, {
+            method: 'DELETE',
+            headers: {
+              'Authorization': 'Bearer ' + this.userOAuth,
+              'Client-Id': this.clientId
+            }
+          });
+          if (!res.ok && res.status !== 404) throw new Error('Unsubscribe failed: HTTP ' + res.status);
+        }
+        this.channels = this.channels.filter(c => c !== channel);
+        delete this.subs[channel];
+        this._log('Disconnected from ' + channel);
+      } catch (e) {
+        this.error = String(e.message || e);
+        this._log('Error: ' + this.error);
+      }
+    }
+
+    clearLog() { this.log = []; }
 
     setCredentials(args) {
       this.userOAuth = Scratch.Cast.toString(args.OAUTH);
@@ -333,7 +389,7 @@
     isInChannel(args) { return this.channels.includes(Scratch.Cast.toString(args.CHANNEL).trim()); }
     sessionIdReporter() { return this.sessionId; }
     lastError() { return this.error; }
-    whenMessage() { return false; } // fired via startHats
+    whenMessage() { return true; } // startHats runs the hat's function; it must return true for the script to start
     lastUser() { return this._user; }
     lastMessage() { return this.lastText; }
     lastMessageChannel() { return this._lastChannel; }
