@@ -10,9 +10,9 @@
   const CHAT_URL = 'https://api.twitch.tv/helix/chat/messages';
 
   // Bump VERSION every time you push a new copy of this file to GitHub.
-  const VERSION = '1.0.0';
+  const VERSION = '0.1';
   // Raw link to this same file on GitHub. Replace USER, REPO and the file name.
-  const UPDATE_URL = 'https://raw.githubusercontent.com/USER/REPO/main/twitch-bot-extension.js';
+  const UPDATE_URL = 'https://raw.githubusercontent.com/WawaBoi69/TwitchTurbowarp/refs/heads/main/extension.js';
 
   class Twitchbot {
     constructor() {
